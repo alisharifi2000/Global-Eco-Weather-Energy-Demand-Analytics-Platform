@@ -1,0 +1,61 @@
+# =========================
+# IDEs & Editors
+# =========================
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# =========================
+# Python & Environments
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# =========================
+# Secrets & Credentials
+# =========================
+.env
+*.pem
+secrets/
+
+# =========================
+# Data & Database Volumes
+# =========================
+/data/
+*.parquet
+*.csv
+*.json
+*.sqlite
+*.db
+
+# =========================
+# Infrastructure Logs & Artifacts
+# =========================
+# Airflow
+airflow/logs/
+airflow/airflow.cfg
+airflow/airflow.db
+airflow/webserver_config.py
+
+# MLflow
+mlruns/
+mlflow.db
+
+# Docker
+docker-compose.override.yml
+.docker-volumes/
+
+# =========================
+# OS Generated
+# =========================
+.DS_Store
+Thumbs.db
