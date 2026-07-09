@@ -4,7 +4,7 @@ x-airflow-common:
   &airflow-common
   image: apache/airflow:2.9.1-python3.11
   environment:
-    _PIP_ADDITIONAL_REQUIREMENTS: redis requests
+    _PIP_ADDITIONAL_REQUIREMENTS: redis requests boto3
   env_file:
     - .env
   volumes:
