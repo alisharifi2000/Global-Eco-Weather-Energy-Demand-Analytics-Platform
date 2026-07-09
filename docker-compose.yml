@@ -1,0 +1,148 @@
+version: '3.8'
+
+x-airflow-common:
+  &airflow-common
+  image: apache/airflow:2.9.1-python3.11
+  environment:
+    _PIP_ADDITIONAL_REQUIREMENTS: redis requests
+  env_file:
+    - .env
+  volumes:
+    - ./storage/airflow/dags:/opt/airflow/dags
+    - ./storage/airflow/logs:/opt/airflow/logs
+    - ./storage/airflow/plugins:/opt/airflow/plugins
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  # ----------------------------------------
+  # 1. PostgreSQL (Metadata Store)
+  # ----------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    container_name: eco_postgres
+    env_file:
+      - .env
+    volumes:
+      - ./storage/postgres:/var/lib/postgresql/data
+    ports:
+      - "5439:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1G
+
+  # ----------------------------------------
+  # 2. Redis (Lightweight Message Stream)
+  # ----------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: eco_redis
+    command: redis-server --save 60 1 --loglevel warning
+    ports:
+      - "6370:6379"
+    volumes:
+      - ./storage/redis:/data
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # ----------------------------------------
+  # 3. MinIO (Data Lake Object Storage)
+  # ----------------------------------------
+  minio:
+    image: quay.io/minio/minio:RELEASE.2023-11-01T01-57-10Z-cpuv1
+    container_name: eco_minio
+    command: server /data --console-address ":9001"
+    env_file:
+      - .env
+    ports:
+      - "9010:9000" # API Port
+      - "9011:9001" # Web UI Port
+    volumes:
+      - ./storage/minio:/data
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1G
+
+  # ----------------------------------------
+  # 4. ClickHouse (High-Speed OLAP DB)
+  # ----------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    container_name: eco_clickhouse
+    env_file:
+      - .env
+    ports:
+      - "8129:8123" # HTTP Port (for API/Superset)
+      - "9009:9000" # Native Port
+    volumes:
+      - ./storage/clickhouse:/var/lib/clickhouse
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 3G # Highest allocation for analytical queries
+
+  # ----------------------------------------
+  # 5. Apache Airflow (Orchestration)
+  # ----------------------------------------
+  airflow-init:
+    <<: *airflow-common
+    container_name: eco_airflow_init
+    command: version
+    environment:
+      _AIRFLOW_DB_UPGRADE: 'true'
+      _AIRFLOW_WWW_USER_CREATE: 'true'
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: eco_airflow_webserver
+    command: webserver
+    ports:
+      - "8089:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1.5G
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: eco_airflow_scheduler
+    command: scheduler
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1.5G
