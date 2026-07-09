@@ -1,4 +1,5 @@
 import logging
+import json
 from datetime import datetime, timedelta
 from airflow.decorators import dag, task
 
@@ -90,9 +91,60 @@ def weather_ingestion_pipeline():
             logger.error(f"Failed to publish event to Redis Stream: {str(e)}")
             raise
 
-    # Define the execution flow dependency
+    @task()
+    def backup_to_minio(weather_payload: dict):
+        """
+        Saves the raw JSON payload to MinIO object storage to act as an
+        immutable Bronze layer for historical data lake processing.
+        """
+        import boto3
+        from botocore.exceptions import ClientError
+
+        logger.info("Connecting to MinIO Object Storage...")
+
+        try:
+            # Note: In a stricter enterprise setup, credentials would be pulled
+            # from Airflow Connections or HashiCorp Vault, not hardcoded.
+            s3_client = boto3.client(
+                's3',
+                endpoint_url='http://minio:9000',
+                aws_access_key_id='admin',
+                aws_secret_access_key='super_secure_minio_password',
+                region_name='us-east-1'
+            )
+
+            # Generate deterministic, time-based filename
+            timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+            file_name = f"weather_paris_{timestamp_str}.json"
+            bucket_name = "bronze-weather"
+
+            # Serialize dictionary to JSON string
+            json_data = json.dumps(weather_payload)
+
+            # Execute PUT operation
+            s3_client.put_object(
+                Bucket=bucket_name,
+                Key=file_name,
+                Body=json_data,
+                ContentType='application/json'
+            )
+            logger.info(f"Successfully backed up raw payload to s3://{bucket_name}/{file_name}")
+
+        except ClientError as e:
+            logger.error(f"MinIO connection or permission error: {str(e)}")
+            raise
+        except Exception as e:
+            logger.error(f"Unexpected error during MinIO backup: {str(e)}")
+            raise
+
+    # ----------------------------------------
+    # DAG Execution Graph
+    # ----------------------------------------
     raw_data = fetch_weather_data()
+
+    # Branching execution: Push to Redis AND backup to MinIO concurrently
     push_to_redis(raw_data)
+    backup_to_minio(raw_data)
 
 
 # Instantiate the DAG
